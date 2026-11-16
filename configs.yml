@@ -46,6 +46,6 @@ embed:
     auto_translation: false
 
 default_message: |
-  {mention} Sensei! **{author}** just {action} here: 
+  {mention} Sensei! **{author}** just {action} {time}: 
   {url}
 emoji_auto_format: true
