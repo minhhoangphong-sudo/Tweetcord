@@ -68,7 +68,11 @@ class CustomizeSettingsModal(ui.Modal, title='customize settings'):
             style=discord.TextStyle.long,
             required=False
         )
-        self.customized_msg_label = ui.Label(text=t('modal.customize_settings.customized_message.label'), component=self.customized_msg)
+        self.customized_msg_label = ui.Label(
+            text=t('modal.customize_settings.customized_message.label'),
+            description=t('modal.customize_settings.customized_message.description'),
+            component=self.customized_msg
+        )
         self.add_item(self.customized_msg_label)
 
     async def on_submit(self, itn: discord.Interaction):
