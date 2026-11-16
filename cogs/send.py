@@ -29,6 +29,7 @@ def build_placeholder_notification() -> tuple[str, list[discord.Embed] | None, d
     """(message text, embeds, view) laid out like a real notification, filled with PLACEHOLDER."""
     msg = configs['default_message'].format(
         mention=f'{PLACEHOLDER} ', author=PLACEHOLDER, action=PLACEHOLDER, url=PLACEHOLDER,
+        time=PLACEHOLDER, time_full=PLACEHOLDER,
     )
 
     if EMBED_TYPE == 'proxy':
