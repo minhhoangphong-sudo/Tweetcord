@@ -11,14 +11,13 @@ from discord.ext import commands
 from tweety import Twitter
 
 from core.classes import ParsedTweet
-from configs.load_configs import configs
+from configs.load_configs import configs, IS_TRANSLATION_ENABLED
 from src.i18n import t
 from src.log import setup_logger
 from src.notification.display_tools import gen_embed, get_action, get_footer_name
 from src.keyword_filter import load_rules, passes_filter, tweet_search_text
 from src.notification.get_tweets import get_tweets
 from src.notification.utils import is_match_media_type, is_match_type, replace_emoji, get_parsed_tweet
-from src.translation import resolve_translation
 from src.utils import get_accounts, get_lock, get_utcnow
 from src.db_function.readonly_db import connect_readonly
 from src.db_function.init_db import init_latest_tweet_on_startup
@@ -29,6 +28,24 @@ DOMAIN_NAME: str = configs['embed']['proxy']['domain_name']
 
 log = setup_logger(__name__)
 lock = get_lock()
+
+class _MessageFields(dict):
+    """Fields for the notification message. An unknown {placeholder} is left as text instead of failing the send."""
+
+    def __missing__(self, key):
+        return '{' + key + '}'
+
+
+def _post_time_fields(tweet) -> dict:
+    """{time} = Discord relative time ("5 minutes ago"), {time_full} = full date and time, both from the post's exact time."""
+    posted_at = getattr(tweet, 'created_on', None)
+    if not isinstance(posted_at, datetime):
+        return {'time': '', 'time_full': ''}
+    if posted_at.tzinfo is None:
+        posted_at = posted_at.replace(tzinfo=timezone.utc)
+    unix = int(posted_at.timestamp())
+    return {'time': f'<t:{unix}:R>', 'time_full': f'<t:{unix}:f>'}
+
 
 class AccountTracker():
     def __init__(self, bot: commands.Bot):
@@ -206,7 +223,12 @@ class AccountTracker():
                     if keyword_rules and not passes_filter(keyword_rules, channel.guild.id, user['id'], data['channel_id'], tweet_text):
                         continue
                     
-                    lang = resolve_translation(data['server_translation_enabled'], data['server_translate'])
+                    translation_enabled = (
+                        bool(data['server_translation_enabled'])
+                        if data['server_translation_enabled'] is not None
+                        else IS_TRANSLATION_ENABLED
+                    )
+                    lang = (data['server_translate'] or 'en') if translation_enabled else None
                     
                     if lang not in content_cache:
                         p_tweet, embeds = None, None
@@ -229,7 +251,7 @@ class AccountTracker():
                         url = tweet.url
                         if EMBED_TYPE == 'proxy':
                             url = re.sub(r'(?:twitter|x)\.com', f'{DOMAIN_NAME}.com', url)
-                            if lang:
+                            if translation_enabled:
                                 url += f"/{lang}"
 
                         mention = f"{channel.guild.get_role(int(data['role_id'])).mention} " if data['role_id'] else ''
@@ -237,7 +259,10 @@ class AccountTracker():
                         
                         if not data['customized_msg']: msg = configs['default_message']
                         else: msg = re.sub(r":(\w+):", lambda match: replace_emoji(match, channel.guild), data['customized_msg']) if configs['emoji_auto_format'] else data['customized_msg']
-                        msg = msg.format(mention=mention, author=author, action=action, url=url)
+                        msg = msg.format_map(_MessageFields(
+                            mention=mention, author=author, action=action, url=url,
+                            **_post_time_fields(tweet),
+                        ))
 
                         await self._send_notification(channel, msg, current_view, current_embeds)
                     except (discord.errors.DiscordServerError, aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError) as e:
