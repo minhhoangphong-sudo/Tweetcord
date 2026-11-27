@@ -21,7 +21,6 @@ from discord.ext import commands
 
 from core.classes import Cog_Extension
 from src.log import setup_logger
-from src.permission import ADMINISTRATOR
 from src.role_check import is_superuser
 
 log = setup_logger(__name__)
@@ -51,23 +50,22 @@ def is_sqlite_file(raw: bytes) -> bool:
 
 
 class Owner(Cog_Extension):
+    # These commands have no default_permissions: that would hide them from anyone who isn't a
+    # server admin, including the bot owner. owner_only() is what limits them to the owner.
 
     @app_commands.command(name='load', description='Load a cog (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @owner_only()
     async def load(self, itn: discord.Interaction, extension: str):
         await self.bot.load_extension(f'cogs.{extension}')
         await itn.response.send_message(f'Loaded {extension} done.', ephemeral=True)
 
     @app_commands.command(name='unload', description='Unload a cog (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @owner_only()
     async def unload(self, itn: discord.Interaction, extension: str):
         await self.bot.unload_extension(f'cogs.{extension}')
         await itn.response.send_message(f'Un - Loaded {extension} done.', ephemeral=True)
 
     @app_commands.command(name='reload', description='Reload a cog (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @owner_only()
     async def reload(self, itn: discord.Interaction, extension: str):
         await self.bot.reload_extension(f'cogs.{extension}')
@@ -84,19 +82,16 @@ class Owner(Cog_Extension):
         return [app_commands.Choice(name=n, value=n) for n in names if current.lower() in n.lower()][:25]
 
     @app_commands.command(name='download_log', description='Download console.log (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @owner_only()
     async def download_log(self, itn: discord.Interaction):
         await itn.response.send_message(file=discord.File('console.log'), ephemeral=True)
 
     @app_commands.command(name='download_data', description='Download tracked_accounts.db (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @owner_only()
     async def download_data(self, itn: discord.Interaction):
         await itn.response.send_message(file=discord.File(_db_path()), ephemeral=True)
 
     @app_commands.command(name='upload_data', description='Replace tracked_accounts.db with an uploaded .db file (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
     @app_commands.describe(file='The tracked_accounts.db file to upload')
     @owner_only()
     async def upload_data(self, itn: discord.Interaction, file: discord.Attachment):
