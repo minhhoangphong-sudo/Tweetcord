@@ -17,7 +17,6 @@ from discord.ext import commands
 from cogs.owner import owner_only
 from core.classes import Cog_Extension
 from src.log import setup_logger
-from src.permission import ADMINISTRATOR
 
 log = setup_logger(__name__)
 
@@ -26,10 +25,11 @@ ALLOWED_MENTIONS = discord.AllowedMentions(everyone=False, users=True, roles=Tru
 
 
 class Message(Cog_Extension):
+    # No default_permissions: that would hide the command from anyone who isn't a server admin,
+    # including the bot owner. owner_only() below is what limits it to the owner.
     message_group = app_commands.Group(
         name='message',
         description='Send messages as the bot (owner only)',
-        default_permissions=ADMINISTRATOR,
     )
 
     @message_group.command(name='send', description='Send a message as the bot in this channel (owner only)')

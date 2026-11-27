@@ -19,7 +19,6 @@ from configs.load_configs import configs
 from core.classes import Cog_Extension
 from src.i18n import t
 from src.notification.display_tools import get_footer_name
-from src.permission import ADMINISTRATOR
 
 PLACEHOLDER = 'PLACEHOLDER'
 EMBED_TYPE: str = configs['embed']['type']
@@ -55,7 +54,8 @@ def build_placeholder_notification() -> tuple[str, list[discord.Embed] | None, d
 class Send(Cog_Extension):
 
     @app_commands.command(name='send', description='Post a placeholder notification in this channel (owner only)')
-    @app_commands.default_permissions(ADMINISTRATOR)
+    # No default_permissions: that would hide the command from anyone who isn't a server admin,
+    # including the bot owner. owner_only() below is what limits it to the owner.
     @owner_only()
     async def send(self, itn: discord.Interaction) -> None:
         msg, embeds, view = build_placeholder_notification()
