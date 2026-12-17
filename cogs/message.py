@@ -5,10 +5,13 @@ Everyone else only sees a normal bot message: the command's reply is ephemeral
 (visible only to you), so the "<you> used /message" line isn't shown to anyone else.
 
     /message send message:Hello everyone!\nSecond line
+    /message send message:Thanks! reply_to:<message ID or link>   (replies to that message)
 
 Discord's command box can't hold line breaks, so type \n where you want a new line.
 @everyone and @here are not pinged; user and role mentions are.
 """
+
+import re
 
 import discord
 from discord import app_commands
@@ -22,6 +25,8 @@ log = setup_logger(__name__)
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for a normal message
 ALLOWED_MENTIONS = discord.AllowedMentions(everyone=False, users=True, roles=True)
+# A bare message ID, or a full message link (only the trailing ID is used)
+MESSAGE_LINK = re.compile(r'(?:discord(?:app)?\.com/channels/\d+/\d+/)?(\d{15,25})/?$')
 
 
 class Message(Cog_Extension):
@@ -34,8 +39,11 @@ class Message(Cog_Extension):
 
     @message_group.command(name='send', description='Send a message as the bot in this channel (owner only)')
     @owner_only()
-    @app_commands.describe(message='The text to send. Type \\n for a new line.')
-    async def send(self, itn: discord.Interaction, message: str) -> None:
+    @app_commands.describe(
+        message='The text to send. Type \\n for a new line.',
+        reply_to='Optional: ID or link of a message in this channel to reply to.',
+    )
+    async def send(self, itn: discord.Interaction, message: str, reply_to: str | None = None) -> None:
         text = message.replace('\\n', '\n').strip()
 
         if not text:
@@ -53,11 +61,27 @@ class Message(Cog_Extension):
             await itn.response.send_message("Can't send messages here.", ephemeral=True)
             return
 
+        reference = None
+        if reply_to:
+            m = MESSAGE_LINK.search(reply_to.strip())
+            if not m:
+                await itn.response.send_message("That isn't a valid message ID or link.", ephemeral=True)
+                return
+            reference = channel.get_partial_message(int(m.group(1)))
+
         # only you see this reply, so nobody else sees who used the command
         await itn.response.defer(ephemeral=True)
 
         try:
-            await channel.send(text, allowed_mentions=ALLOWED_MENTIONS)
+            await channel.send(
+                text,
+                reference=reference,  # None sends a normal message
+                mention_author=False,  # replying doesn't ping the original author
+                allowed_mentions=ALLOWED_MENTIONS,
+            )
+        except discord.NotFound:
+            await itn.followup.send("I can't find that message in this channel.", ephemeral=True)
+            return
         except discord.Forbidden:
             await itn.followup.send("I don't have permission to send messages in this channel.", ephemeral=True)
             return
