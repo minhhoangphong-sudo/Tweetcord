@@ -6,6 +6,7 @@ Everyone else only sees a normal bot message: the command's reply is ephemeral
 
     /message send message:Hello everyone!\nSecond line
     /message send message:Thanks! reply_to:<message ID or link>   (replies to that message)
+    /message send message:Thanks! reply_to:<message ID or link> ping:True   (replies and pings the author)
 
 Discord's command box can't hold line breaks, so type \n where you want a new line.
 @everyone and @here are not pinged; user and role mentions are.
@@ -42,8 +43,15 @@ class Message(Cog_Extension):
     @app_commands.describe(
         message='The text to send. Type \\n for a new line.',
         reply_to='Optional: ID or link of a message in this channel to reply to.',
+        ping='When replying, also ping the author of that message (default: no).',
     )
-    async def send(self, itn: discord.Interaction, message: str, reply_to: str | None = None) -> None:
+    async def send(
+        self,
+        itn: discord.Interaction,
+        message: str,
+        reply_to: str | None = None,
+        ping: bool = False,
+    ) -> None:
         text = message.replace('\\n', '\n').strip()
 
         if not text:
@@ -76,7 +84,7 @@ class Message(Cog_Extension):
             await channel.send(
                 text,
                 reference=reference,  # None sends a normal message
-                mention_author=False,  # replying doesn't ping the original author
+                mention_author=ping,  # only pings the replied-to author when ping:True
                 allowed_mentions=ALLOWED_MENTIONS,
             )
         except discord.NotFound:
