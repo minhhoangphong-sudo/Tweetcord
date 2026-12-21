@@ -1,10 +1,30 @@
 import os
+from pathlib import Path
 
 import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
 from openai import AsyncOpenAI
+
+# The character profile (system prompt). Keep ai_profile.md next to this file,
+# or point AI_PROFILE_PATH at another file.
+PROFILE_PATH = Path(os.getenv("AI_PROFILE_PATH", Path(__file__).with_name("ai_profile.md")))
+
+# Discord messages max out at 2000 characters, so ask the model to stay under that.
+DISCORD_NOTE = (
+    "\n\n# Platform\n"
+    "- You are replying in Discord. Keep each reply under 1800 characters, even when the topic is exciting."
+)
+
+
+def load_profile() -> str:
+    try:
+        return PROFILE_PATH.read_text(encoding="utf-8").strip() + DISCORD_NOTE
+    except OSError as e:
+        print(f"Couldn't read AI profile at {PROFILE_PATH}: {e}")
+        return ""
+
 
 async def turso(sql: str, args: tuple = ()) -> list:
     """Run one SQL statement through Turso's HTTP API and return the rows."""
@@ -35,6 +55,7 @@ class AI(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.disabled: set[int] = set()
+        self.system_prompt = load_profile()
         self.client = AsyncOpenAI(
             base_url=os.getenv("AI_BASE_URL", "http://localhost:3001/v1"),
             api_key=os.getenv("AI_API_KEY", "missing"),
@@ -92,11 +113,15 @@ class AI(commands.Cog):
         if not prompt:
             return
 
+        messages = [{"role": "user", "content": prompt}]
+        if self.system_prompt:
+            messages.insert(0, {"role": "system", "content": self.system_prompt})
+
         try:
             async with message.channel.typing():
                 res = await self.client.chat.completions.create(
                     model=os.getenv("AI_MODEL", "auto"),
-                    messages=[{"role": "user", "content": prompt}],
+                    messages=messages,
                 )
             answer = res.choices[0].message.content or "(empty reply)"
         except Exception as e:
