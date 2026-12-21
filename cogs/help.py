@@ -20,14 +20,14 @@ from src.role_check import is_superuser
 PSIZE = configs['users_list_pagination_size']
 PCPOS = configs['users_list_page_counter_position']
 
-ADMIN_ROOTS = {'access'}
-OWNER_ROOTS = {'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send'}
+ADMIN_ROOTS = {'access', 'ai'}
+OWNER_ROOTS = {'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send', 'message'}
 
 # Shown in this order; anything not listed goes at the end, alphabetically.
 ORDER = [
     'help', 'add notifier', 'remove notifier', 'customize settings', 'translation language', 'translation toggle',
-    'list users', 'keyword filter add', 'keyword filter remove', 'keyword filter list', 'sync', 'yap', 'facts', 'access add', 'access remove', 'access list', 'access clear',
-    'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send',
+    'list users', 'keyword filter add', 'keyword filter remove', 'keyword filter list', 'sync', 'yap', 'facts', 'access add', 'access remove', 'access list', 'access clear', 'ai toggle',
+    'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send', 'message send',
 ]
 
 
