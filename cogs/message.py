@@ -1,5 +1,5 @@
 """
-cogs/message.py - owner-only /message send posts a message as the bot.
+cogs/message.py - /message send (server admins only) posts a message as the bot.
 
 Everyone else only sees a normal bot message: the command's reply is ephemeral
 (visible only to you), so the "<you> used /message" line isn't shown to anyone else.
@@ -18,9 +18,10 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.owner import owner_only
 from core.classes import Cog_Extension
 from src.log import setup_logger
+from src.permission import ADMINISTRATOR
+from src.role_check import admin_only
 
 log = setup_logger(__name__)
 
@@ -31,15 +32,18 @@ MESSAGE_LINK = re.compile(r'(?:discord(?:app)?\.com/channels/\d+/\d+/)?(\d{15,25
 
 
 class Message(Cog_Extension):
-    # No default_permissions: that would hide the command from anyone who isn't a server admin,
-    # including the bot owner. owner_only() below is what limits it to the owner.
+    # default_permissions hides the command from non-admins in Discord's UI;
+    # the admin_only() check below enforces it even if a server owner changes
+    # the command permissions in Server Settings.
     message_group = app_commands.Group(
         name='message',
-        description='Send messages as the bot (owner only)',
+        description='Send messages as the bot (admins only)',
+        guild_only=True,
+        default_permissions=ADMINISTRATOR,
     )
 
-    @message_group.command(name='send', description='Send a message as the bot in this channel (owner only)')
-    @owner_only()
+    @message_group.command(name='send', description='Send a message as the bot in this channel (admins only)')
+    @admin_only()
     @app_commands.describe(
         message='The text to send. Type \\n for a new line.',
         reply_to='Optional: ID or link of a message in this channel to reply to.',
