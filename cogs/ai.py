@@ -80,6 +80,30 @@ def time_note() -> str:
     )
 
 
+def split_message(text: str, limit: int = 2000) -> list[str]:
+    """Split a long answer into Discord-sized parts without cutting words in half.
+
+    Breaks at a paragraph if possible, then a line, then a sentence, then a space.
+    """
+    parts = []
+    text = text.strip()
+    while len(text) > limit:
+        window = text[:limit]
+        cut = 0
+        for sep in ("\n\n", "\n", ". ", "! ", "? ", "。", " "):
+            pos = window.rfind(sep)
+            # ignore break points so early that the part would be tiny
+            if pos >= limit // 2:
+                cut = pos + len(sep)
+                break
+        cut = cut or limit  # one huge unbroken string: hard cut
+        parts.append(text[:cut].rstrip())
+        text = text[cut:].lstrip("\n ")
+    if text:
+        parts.append(text)
+    return parts
+
+
 async def turso(sql: str, args: tuple = ()) -> list:
     """Run one SQL statement through Turso's HTTP API and return the rows."""
     url = os.environ["TURSO_DATABASE_URL"].replace("libsql://", "https://").rstrip("/")
@@ -339,11 +363,10 @@ class AI(commands.Cog):
             if AI_DEBUG:
                 answer += f"\n```{type(e).__name__}: {str(e)[:300]}```"
 
-        for i in range(0, len(answer), 2000):
-            await message.reply(
-                answer[i:i + 2000],
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+        # The first part replies to the user; the rest follow as normal messages.
+        for n, part in enumerate(split_message(answer)):
+            send = message.reply if n == 0 else message.channel.send
+            await send(part, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot):
