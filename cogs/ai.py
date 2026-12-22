@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 from pathlib import Path
 
@@ -15,10 +17,37 @@ PROFILE_PATH = Path(os.getenv("AI_PROFILE_PATH", Path(__file__).with_name("ai_pr
 MEMORY_TURNS = int(os.getenv("AI_MEMORY_TURNS", "10"))
 MEMORY_MAX_CHARS = 1500  # each saved message is cut to this length
 
+# Images the bot can look at (needs a vision-capable model enabled in FreeLLMAPI).
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+MAX_IMAGES = 3
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # skip anything bigger than 5 MB
+
+# Web search through FreeLLMAPI's /v1/search endpoint (needs a search key added in its dashboard).
+# Set AI_WEB_SEARCH=off in .env to turn it off.
+WEB_SEARCH = os.getenv("AI_WEB_SEARCH", "on").strip().lower() not in ("off", "0", "false", "no")
+SEARCH_MAX_RESULTS = 5
+MAX_TOOL_ROUNDS = 3
+SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": (
+            "Search the web for current or factual information you are not sure about "
+            "(news, recent events, prices, versions, anything that may have changed)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "A short search query."}},
+            "required": ["query"],
+        },
+    },
+}
+
 # Discord messages max out at 2000 characters, so ask the model to stay under that.
 DISCORD_NOTE = (
     "\n\n# Platform\n"
     "- You are replying in Discord. Keep each reply under 1800 characters, even when the topic is exciting.\n"
+    "- If you used web search, briefly say where the information came from.\n"
     "- You can see the most recent messages of your conversation with this user in this channel. "
     "You do not keep any other long-term notes, and the user can clear this history with /forget."
 )
@@ -153,6 +182,82 @@ class AI(commands.Cog):
             return
         await itn.followup.send("Done, I've forgotten our recent conversation here.", ephemeral=True)
 
+    # ---- images -------------------------------------------------------------
+    @staticmethod
+    async def read_images(message: discord.Message) -> list[dict]:
+        """Download image attachments and return them as OpenAI-style image blocks."""
+        blocks = []
+        for att in message.attachments:
+            mime = (att.content_type or "").split(";")[0].strip().lower()
+            if mime not in IMAGE_TYPES or att.size > MAX_IMAGE_BYTES:
+                continue
+            try:
+                data = await att.read()
+            except Exception as e:
+                print(f"Couldn't download attachment: {e}")
+                continue
+            b64 = base64.b64encode(data).decode()
+            blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+            if len(blocks) >= MAX_IMAGES:
+                break
+        return blocks
+
+    # ---- web search ---------------------------------------------------------
+    async def search_web(self, query: str) -> str:
+        base = os.getenv("AI_BASE_URL", "http://localhost:3001/v1").rstrip("/")
+        headers = {"Authorization": f"Bearer {os.getenv('AI_API_KEY', 'missing')}"}
+        body = {"query": query, "max_results": SEARCH_MAX_RESULTS}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as session:
+                async with session.post(f"{base}/search", json=body, headers=headers) as resp:
+                    resp.raise_for_status()
+                    data = await resp.json()
+        except Exception as e:
+            print(f"Search error: {e}")
+            return "Web search failed. Answer from what you already know and say the search was unavailable."
+
+        results = data.get("results") or []
+        if not results:
+            return "The search returned no results."
+        lines = []
+        for r in results[:SEARCH_MAX_RESULTS]:
+            snippet = (r.get("content") or r.get("snippet") or "")[:400]
+            lines.append(f"- {r.get('title', '')} ({r.get('url', '')}): {snippet}")
+        return "\n".join(lines)
+
+    async def ask(self, messages: list[dict]) -> str:
+        """Ask the model, letting it call web_search a few times if it wants to."""
+        model = os.getenv("AI_MODEL", "auto")
+        if not WEB_SEARCH:
+            res = await self.client.chat.completions.create(model=model, messages=messages)
+            return res.choices[0].message.content or "(empty reply)"
+
+        messages = list(messages)
+        for _ in range(MAX_TOOL_ROUNDS):
+            try:
+                res = await self.client.chat.completions.create(
+                    model=model, messages=messages, tools=[SEARCH_TOOL]
+                )
+            except Exception as e:
+                # Some routed models reject tools: fall back to a plain answer.
+                print(f"AI error with search tool, retrying without it: {e}")
+                break
+            msg = res.choices[0].message
+            if not msg.tool_calls:
+                return msg.content or "(empty reply)"
+
+            messages.append(msg)
+            for call in msg.tool_calls:
+                try:
+                    query = json.loads(call.function.arguments or "{}").get("query", "")
+                except (json.JSONDecodeError, AttributeError):
+                    query = ""
+                result = await self.search_web(query) if query else "No search query was given."
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+
+        res = await self.client.chat.completions.create(model=model, messages=messages)
+        return res.choices[0].message.content or "(empty reply)"
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot:
@@ -174,23 +279,41 @@ class AI(commands.Cog):
         for tag in tags:
             prompt = prompt.replace(tag, "")
         prompt = prompt.strip()
-        if not prompt:
+
+        images = await self.read_images(message)
+        if not prompt and not images:
             return
+        if not prompt:
+            prompt = "Please look at the attached image."
 
         scope = self.scope_of(message)
         history = await self.load_memory(scope)
-        messages = history + [{"role": "user", "content": prompt}]
-        if self.system_prompt:
-            messages.insert(0, {"role": "system", "content": self.system_prompt})
+        # Memory keeps only the text, never the image data.
+        saved_prompt = f"{prompt} [attached {len(images)} image(s)]" if images else prompt
+
+        def build(with_images: bool) -> list[dict]:
+            if with_images:
+                content = [{"type": "text", "text": prompt}] + images
+            elif images:
+                content = prompt + "\n\n(The user attached an image, but you cannot view images right now. Say so.)"
+            else:
+                content = prompt
+            msgs = history + [{"role": "user", "content": content}]
+            if self.system_prompt:
+                msgs.insert(0, {"role": "system", "content": self.system_prompt})
+            return msgs
 
         try:
             async with message.channel.typing():
-                res = await self.client.chat.completions.create(
-                    model=os.getenv("AI_MODEL", "auto"),
-                    messages=messages,
-                )
-            answer = res.choices[0].message.content or "(empty reply)"
-            await self.save_memory(scope, prompt, answer)
+                try:
+                    answer = await self.ask(build(with_images=bool(images)))
+                except Exception as e:
+                    if not images:
+                        raise
+                    # Usually "no vision model enabled": answer without the images.
+                    print(f"AI error with images, retrying without them: {e}")
+                    answer = await self.ask(build(with_images=False))
+            await self.save_memory(scope, saved_prompt, answer)
         except Exception as e:
             print(f"AI error: {e}")
             answer = "The AI is unavailable right now."
