@@ -17,6 +17,9 @@ PROFILE_PATH = Path(os.getenv("AI_PROFILE_PATH", Path(__file__).with_name("ai_pr
 MEMORY_TURNS = int(os.getenv("AI_MEMORY_TURNS", "10"))
 MEMORY_MAX_CHARS = 1500  # each saved message is cut to this length
 
+# Set AI_DEBUG=on in .env to show the real error in the reply (turn it off afterwards).
+AI_DEBUG = os.getenv("AI_DEBUG", "off").strip().lower() in ("on", "1", "true", "yes")
+
 # Images the bot can look at (needs a vision-capable model enabled in FreeLLMAPI).
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 MAX_IMAGES = 3
@@ -57,7 +60,7 @@ def load_profile() -> str:
     try:
         return PROFILE_PATH.read_text(encoding="utf-8").strip() + DISCORD_NOTE
     except OSError as e:
-        print(f"Couldn't read AI profile at {PROFILE_PATH}: {e}")
+        print(f"Couldn't read AI profile at {PROFILE_PATH}: {e}", flush=True)
         return ""
 
 
@@ -126,7 +129,7 @@ class AI(commands.Cog):
                 await turso("INSERT OR IGNORE INTO ai_disabled (guild_id) VALUES (?)", (itn.guild_id,))
                 self.disabled.add(itn.guild_id)
         except Exception as e:
-            print(f"Turso error: {e}")
+            print(f"Turso error: {e}", flush=True)
             await itn.followup.send("Couldn't save the setting, try again.", ephemeral=True)
             return
 
@@ -146,7 +149,7 @@ class AI(commands.Cog):
                 (scope,),
             )
         except Exception as e:
-            print(f"Memory load error: {e}")
+            print(f"Memory load error: {e}", flush=True)
             return []
         history = [{"role": row[0]["value"], "content": row[1]["value"]} for row in rows]
         history.reverse()
@@ -169,7 +172,7 @@ class AI(commands.Cog):
                 (scope, scope),
             )
         except Exception as e:
-            print(f"Memory save error: {e}")
+            print(f"Memory save error: {e}", flush=True)
 
     @app_commands.command(name="forget", description="Clear what the AI remembers about our chat in this channel")
     async def forget(self, itn: discord.Interaction):
@@ -177,7 +180,7 @@ class AI(commands.Cog):
         try:
             await turso("DELETE FROM ai_memory WHERE scope = ?", (f"{itn.channel_id}:{itn.user.id}",))
         except Exception as e:
-            print(f"Turso error: {e}")
+            print(f"Turso error: {e}", flush=True)
             await itn.followup.send("Couldn't clear the memory, try again.", ephemeral=True)
             return
         await itn.followup.send("Done, I've forgotten our recent conversation here.", ephemeral=True)
@@ -194,7 +197,7 @@ class AI(commands.Cog):
             try:
                 data = await att.read()
             except Exception as e:
-                print(f"Couldn't download attachment: {e}")
+                print(f"Couldn't download attachment: {e}", flush=True)
                 continue
             b64 = base64.b64encode(data).decode()
             blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
@@ -213,7 +216,7 @@ class AI(commands.Cog):
                     resp.raise_for_status()
                     data = await resp.json()
         except Exception as e:
-            print(f"Search error: {e}")
+            print(f"Search error: {e}", flush=True)
             return "Web search failed. Answer from what you already know and say the search was unavailable."
 
         results = data.get("results") or []
@@ -240,7 +243,7 @@ class AI(commands.Cog):
                 )
             except Exception as e:
                 # Some routed models reject tools: fall back to a plain answer.
-                print(f"AI error with search tool, retrying without it: {e}")
+                print(f"AI error with search tool, retrying without it: {e}", flush=True)
                 break
             msg = res.choices[0].message
             if not msg.tool_calls:
@@ -311,12 +314,14 @@ class AI(commands.Cog):
                     if not images:
                         raise
                     # Usually "no vision model enabled": answer without the images.
-                    print(f"AI error with images, retrying without them: {e}")
+                    print(f"AI error with images, retrying without them: {e}", flush=True)
                     answer = await self.ask(build(with_images=False))
             await self.save_memory(scope, saved_prompt, answer)
         except Exception as e:
-            print(f"AI error: {e}")
+            print(f"AI error: {type(e).__name__}: {e}", flush=True)
             answer = "The AI is unavailable right now."
+            if AI_DEBUG:
+                answer += f"\n```{type(e).__name__}: {str(e)[:300]}```"
 
         for i in range(0, len(answer), 2000):
             await message.reply(
