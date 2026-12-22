@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import aiohttp
@@ -62,6 +63,21 @@ def load_profile() -> str:
     except OSError as e:
         print(f"Couldn't read AI profile at {PROFILE_PATH}: {e}", flush=True)
         return ""
+
+
+# The model has no clock, so the bot tells it the time on every request.
+# AI_UTC_OFFSET is in hours; 7 is Vietnam time.
+UTC_OFFSET = float(os.getenv("AI_UTC_OFFSET", "7"))
+
+
+def time_note() -> str:
+    now = datetime.now(timezone(timedelta(hours=UTC_OFFSET)))
+    return (
+        "# Current date and time\n"
+        f"It is {now:%A, %d %B %Y, %H:%M} (UTC{UTC_OFFSET:+g}). "
+        "Use this whenever time or date matters and never guess it. "
+        "For times in other places, convert from this; if unsure of the time zone, say so."
+    )
 
 
 async def turso(sql: str, args: tuple = ()) -> list:
@@ -302,8 +318,8 @@ class AI(commands.Cog):
             else:
                 content = prompt
             msgs = history + [{"role": "user", "content": content}]
-            if self.system_prompt:
-                msgs.insert(0, {"role": "system", "content": self.system_prompt})
+            system = f"{self.system_prompt}\n\n{time_note()}".strip()
+            msgs.insert(0, {"role": "system", "content": system})
             return msgs
 
         try:
