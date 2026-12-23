@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -53,7 +54,7 @@ DISCORD_NOTE = (
     "- You are replying in Discord. Keep each reply under 1800 characters, even when the topic is exciting.\n"
     "- If you used web search, briefly say where the information came from.\n"
     "- You can see the most recent messages of your conversation with this user in this channel. "
-    "You do not keep any other long-term notes, and the user can clear this history with /forget."
+    "You do not keep any other long-term notes, and the user can clear this history with /ai memory clear."
 )
 
 
@@ -78,6 +79,19 @@ def time_note() -> str:
         "Use this whenever time or date matters and never guess it. "
         "For times in other places, convert from this; if unsure of the time zone, say so."
     )
+
+
+# Some models write a tool call as plain text instead of using the real tool interface.
+TEXT_TOOL_CALL = re.compile(r"<tool_call>.*?(?:</tool_call>|\Z)", re.DOTALL)
+TEXT_QUERY = re.compile(
+    r'(?:<parameter=query>|"query"\s*:\s*")\s*(.*?)\s*(?:</parameter>|")', re.DOTALL
+)
+
+
+def clean_answer(text: str) -> str:
+    """Remove any leftover text tool calls so users never see them."""
+    cleaned = TEXT_TOOL_CALL.sub("", text).strip()
+    return cleaned or "Sorry Sensei, I couldn't finish that search. Could you ask me again?"
 
 
 def split_message(text: str, limit: int = 2000) -> list[str]:
@@ -123,12 +137,9 @@ async def turso(sql: str, args: tuple = ()) -> list:
 
 
 class AI(commands.Cog):
-    ai = app_commands.Group(
-        name="ai",
-        description="AI chat settings",
-        guild_only=True,
-        default_permissions=discord.Permissions(administrator=True),
-    )
+    # No default_permissions or guild_only here: they would apply to every subcommand
+    # and hide /ai memory clear from normal users and DMs. Admin commands check themselves.
+    ai = app_commands.Group(name="ai", description="AI chat commands")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -147,6 +158,10 @@ class AI(commands.Cog):
             "role TEXT NOT NULL, content TEXT NOT NULL)"
         )
         await turso("CREATE INDEX IF NOT EXISTS idx_ai_memory_scope ON ai_memory (scope, id)")
+        # guild_id lets admins wipe one server; older tables don't have the column yet.
+        columns = await turso("SELECT name FROM pragma_table_info('ai_memory')")
+        if "guild_id" not in {row[0]["value"] for row in columns}:
+            await turso("ALTER TABLE ai_memory ADD COLUMN guild_id TEXT")
         rows = await turso("SELECT guild_id FROM ai_disabled")
         self.disabled = {int(row[0]["value"]) for row in rows}
 
@@ -156,6 +171,9 @@ class AI(commands.Cog):
         app_commands.Choice(name="off", value="off"),
     ])
     async def toggle(self, itn: discord.Interaction, state: app_commands.Choice[str]):
+        if itn.guild is None:
+            await itn.response.send_message("This only works in a server.", ephemeral=True)
+            return
         if not itn.permissions.administrator:
             await itn.response.send_message("Admins only.", ephemeral=True)
             return
@@ -195,16 +213,16 @@ class AI(commands.Cog):
         history.reverse()
         return history
 
-    async def save_memory(self, scope: str, prompt: str, answer: str) -> None:
+    async def save_memory(self, scope: str, guild_id: str, prompt: str, answer: str) -> None:
         keep = MEMORY_TURNS * 2
         try:
             await turso(
-                "INSERT INTO ai_memory (scope, role, content) VALUES (?, 'user', ?)",
-                (scope, prompt[:MEMORY_MAX_CHARS]),
+                "INSERT INTO ai_memory (scope, guild_id, role, content) VALUES (?, ?, 'user', ?)",
+                (scope, guild_id, prompt[:MEMORY_MAX_CHARS]),
             )
             await turso(
-                "INSERT INTO ai_memory (scope, role, content) VALUES (?, 'assistant', ?)",
-                (scope, answer[:MEMORY_MAX_CHARS]),
+                "INSERT INTO ai_memory (scope, guild_id, role, content) VALUES (?, ?, 'assistant', ?)",
+                (scope, guild_id, answer[:MEMORY_MAX_CHARS]),
             )
             await turso(
                 "DELETE FROM ai_memory WHERE scope = ? AND id NOT IN "
@@ -214,8 +232,10 @@ class AI(commands.Cog):
         except Exception as e:
             print(f"Memory save error: {e}", flush=True)
 
-    @app_commands.command(name="forget", description="Clear what the AI remembers about our chat in this channel")
-    async def forget(self, itn: discord.Interaction):
+    memory = app_commands.Group(name="memory", description="Manage what the AI remembers", parent=ai)
+
+    @memory.command(name="clear", description="Clear what the AI remembers about your chat in this channel")
+    async def memory_clear(self, itn: discord.Interaction):
         await itn.response.defer(ephemeral=True)
         try:
             await turso("DELETE FROM ai_memory WHERE scope = ?", (f"{itn.channel_id}:{itn.user.id}",))
@@ -224,6 +244,30 @@ class AI(commands.Cog):
             await itn.followup.send("Couldn't clear the memory, try again.", ephemeral=True)
             return
         await itn.followup.send("Done, I've forgotten our recent conversation here.", ephemeral=True)
+
+    @memory.command(name="delete", description="Delete everyone's AI memory in this server (admins only)")
+    async def memory_delete(self, itn: discord.Interaction):
+        if itn.guild is None:
+            await itn.response.send_message("This only works in a server.", ephemeral=True)
+            return
+        if not itn.permissions.administrator:
+            await itn.response.send_message("Admins only.", ephemeral=True)
+            return
+
+        await itn.response.defer(ephemeral=True)
+        try:
+            await turso("DELETE FROM ai_memory WHERE guild_id = ?", (itn.guild.id,))
+            # Rows saved before guild_id existed: match them by channel.
+            rows = await turso("SELECT DISTINCT scope FROM ai_memory WHERE guild_id IS NULL")
+            for row in rows:
+                scope = row[0]["value"]
+                if itn.guild.get_channel_or_thread(int(scope.split(":")[0])):
+                    await turso("DELETE FROM ai_memory WHERE scope = ?", (scope,))
+        except Exception as e:
+            print(f"Turso error: {e}", flush=True)
+            await itn.followup.send("Couldn't delete the memory, try again.", ephemeral=True)
+            return
+        await itn.followup.send("Deleted the AI memory for everyone in this server.", ephemeral=True)
 
     # ---- images -------------------------------------------------------------
     @staticmethod
@@ -286,20 +330,36 @@ class AI(commands.Cog):
                 print(f"AI error with search tool, retrying without it: {e}", flush=True)
                 break
             msg = res.choices[0].message
-            if not msg.tool_calls:
-                return msg.content or "(empty reply)"
 
-            messages.append(msg)
-            for call in msg.tool_calls:
-                try:
-                    query = json.loads(call.function.arguments or "{}").get("query", "")
-                except (json.JSONDecodeError, AttributeError):
-                    query = ""
-                result = await self.search_web(query) if query else "No search query was given."
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            if msg.tool_calls:
+                messages.append(msg)
+                for call in msg.tool_calls:
+                    try:
+                        query = json.loads(call.function.arguments or "{}").get("query", "")
+                    except (json.JSONDecodeError, AttributeError):
+                        query = ""
+                    result = await self.search_web(query) if query else "No search query was given."
+                    messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                continue
 
+            content = msg.content or "(empty reply)"
+            written = TEXT_TOOL_CALL.search(content)
+            found = TEXT_QUERY.search(written.group(0)) if written else None
+            if not found:
+                return clean_answer(content)
+
+            # The call was written as text: run the search ourselves and hand back the results.
+            result = await self.search_web(found.group(1))
+            messages.append({"role": "assistant", "content": content})
+            messages.append({"role": "user", "content": f"Search results:\n{result}\n\nNow answer my question."})
+
+        # Out of search rounds (or tools failed): force a normal answer.
+        messages.append({
+            "role": "user",
+            "content": "You cannot search any more. Answer now with what you have, and say what you're unsure of.",
+        })
         res = await self.client.chat.completions.create(model=model, messages=messages)
-        return res.choices[0].message.content or "(empty reply)"
+        return clean_answer(res.choices[0].message.content or "(empty reply)")
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -356,7 +416,7 @@ class AI(commands.Cog):
                     # Usually "no vision model enabled": answer without the images.
                     print(f"AI error with images, retrying without them: {e}", flush=True)
                     answer = await self.ask(build(with_images=False))
-            await self.save_memory(scope, saved_prompt, answer)
+            await self.save_memory(scope, str(message.guild.id) if message.guild else "", saved_prompt, answer)
         except Exception as e:
             print(f"AI error: {type(e).__name__}: {e}", flush=True)
             answer = "The AI is unavailable right now."
