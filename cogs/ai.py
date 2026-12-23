@@ -11,6 +11,8 @@ from discord import app_commands
 from discord.ext import commands
 from openai import AsyncOpenAI
 
+from src.role_check import is_superuser
+
 # The character profile (system prompt). Keep ai_profile.md next to this file,
 # or point AI_PROFILE_PATH at another file.
 PROFILE_PATH = Path(os.getenv("AI_PROFILE_PATH", Path(__file__).with_name("ai_profile.md")))
@@ -174,7 +176,7 @@ class AI(commands.Cog):
         if itn.guild is None:
             await itn.response.send_message("This only works in a server.", ephemeral=True)
             return
-        if not itn.permissions.administrator:
+        if not (itn.permissions.administrator or is_superuser(itn.user.id)):
             await itn.response.send_message("Admins only.", ephemeral=True)
             return
 
@@ -250,7 +252,7 @@ class AI(commands.Cog):
         if itn.guild is None:
             await itn.response.send_message("This only works in a server.", ephemeral=True)
             return
-        if not itn.permissions.administrator:
+        if not (itn.permissions.administrator or is_superuser(itn.user.id)):
             await itn.response.send_message("Admins only.", ephemeral=True)
             return
 
