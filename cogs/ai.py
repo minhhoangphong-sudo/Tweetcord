@@ -66,7 +66,8 @@ DISCORD_NOTE = (
     "- Always put the final message, and nothing else, between <reply> and </reply>.\n"
     "- If you used web search, briefly say where the information came from.\n"
     "- You can see recent conversation history. In a server it is shared by everyone, and each user message "
-    "starts with that speaker's name, so keep track of who said what. In a DM it is just this user. "
+    "starts with a [From name (@username)] tag. Different tags are different people: answer the sender of "
+    "the latest message, never mix up what they said, and do not copy the tags into your reply. In a DM it is just this user. "
     "You keep no other long-term notes, and users can clear their part with /ai memory clear."
 )
 
@@ -222,6 +223,11 @@ def clean_answer(text: str) -> str:
     return cleaned or FAILED_ANSWER
 
 
+def sender_label(user: discord.abc.User) -> str:
+    """Who wrote a message. The @username stays unique even if display names match."""
+    return f"[From {user.display_name} (@{user.name})] "
+
+
 def split_message(text: str, limit: int = 2000) -> list[str]:
     """Split a long answer into Discord-sized parts without cutting words in half.
 
@@ -331,19 +337,41 @@ class AI(commands.Cog):
             return f"server:{message.guild.id}"
         return f"{message.channel.id}:{message.author.id}"
 
-    async def load_memory(self, scope: str) -> list[dict]:
+    async def load_memory(self, scope: str, guild: discord.Guild | None = None) -> list[dict]:
         try:
             limit = (SERVER_MEMORY_TURNS if scope.startswith("server:") else MEMORY_TURNS) * 2
             rows = await turso(
-                f"SELECT role, content FROM ai_memory WHERE scope = ? ORDER BY id DESC LIMIT {limit}",
+                f"SELECT role, content, user_id FROM ai_memory WHERE scope = ? ORDER BY id DESC LIMIT {limit}",
                 (scope,),
             )
         except Exception as e:
             print(f"Memory load error: {e}", flush=True)
             return []
-        history = [{"role": row[0]["value"], "content": row[1]["value"]} for row in rows]
-        history.reverse()
+        history, users = [], {}
+        for row in reversed(rows):
+            role, content, user_id = row[0]["value"], row[1]["value"], row[2].get("value")
+            if guild is not None and role == "user" and user_id:
+                if user_id not in users:
+                    users[user_id] = await self.find_user(guild, int(user_id))
+                user = users[user_id]
+                if user is None:
+                    content = f"[From unknown user {user_id}] {content}"
+                else:
+                    # Older rows already start with "Name: ", so don't show the name twice.
+                    content = sender_label(user) + content.removeprefix(f"{user.display_name}: ")
+            history.append({"role": role, "content": content})
         return history
+
+    async def find_user(self, guild: discord.Guild, user_id: int) -> discord.abc.User | None:
+        member = guild.get_member(user_id)
+        if member is not None:
+            return member
+        for fetch in (guild.fetch_member, self.bot.fetch_user):  # fetch_user covers people who left
+            try:
+                return await fetch(user_id)
+            except discord.HTTPException:
+                pass
+        return None
 
     async def save_memory(self, scope: str, guild_id: str, user_id: int, prompt: str, answer: str) -> None:
         keep = (SERVER_MEMORY_TURNS if scope.startswith("server:") else MEMORY_TURNS) * 2
@@ -682,7 +710,7 @@ class AI(commands.Cog):
                 prompt = "Please look at the attached image."
 
         scope = self.scope_of(message)
-        history = await self.load_memory(scope)
+        history = await self.load_memory(scope, message.guild)
         # Memory keeps only the text, never the image data.
         saved_prompt = f"{prompt} [attached {len(images)} image(s)]" if images else prompt
 
@@ -691,9 +719,8 @@ class AI(commands.Cog):
             quoted += "\n".join(notes) + "\n"
 
         if message.guild is not None:
-            # Label the speaker so a shared history stays readable.
-            speaker = f"{message.author.display_name}: "
-            saved_prompt = speaker + saved_prompt
+            # Label the speaker; saved rows are labelled from their user_id when loaded.
+            speaker = sender_label(message.author)
         else:
             speaker = ""
 
@@ -715,7 +742,7 @@ class AI(commands.Cog):
                     # Include the previous question so "what about X?" still makes sense.
                     previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
                     if speaker:
-                        previous = previous.split(": ", 1)[-1]
+                        previous = re.sub(r"^\[From [^\]]*\]\s*", "", previous)
                     query = f"{previous[:100]} {prompt}" if len(prompt) < 40 else prompt
                     query = query.strip()[:300]
                     print(f"AI pre-search: {query}", flush=True)
