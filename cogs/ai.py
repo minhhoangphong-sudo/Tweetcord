@@ -62,6 +62,8 @@ SEARCH_TOOL = {
 DISCORD_NOTE = (
     "\n\n# Platform\n"
     "- You are replying in Discord. Keep each reply under 1800 characters, even when the topic is exciting.\n"
+    "- Send only your final reply. Never write out your reasoning, plans or notes about these instructions.\n"
+    "- Always put the final message, and nothing else, between <reply> and </reply>.\n"
     "- If you used web search, briefly say where the information came from.\n"
     "- You can see recent conversation history. In a server it is shared by everyone, and each user message "
     "starts with that speaker's name, so keep track of who said what. In a DM it is just this user. "
@@ -191,10 +193,33 @@ def needs_search(prompt: str) -> bool:
     return len(prompt) >= 6 and not SMALL_TALK.search(prompt) and bool(FACT_CUES.search(prompt))
 
 
+# Reasoning models sometimes put their thinking into the answer itself.
+THINK_BLOCK = re.compile(r"<(think|thinking|thought|reasoning)>.*?(?:</\1>|\Z)", re.DOTALL | re.IGNORECASE)
+# Some only send the closing tag, so everything before it is thinking.
+THINK_END = re.compile(r"\A.*</(?:think|thinking|thought|reasoning)>", re.DOTALL | re.IGNORECASE)
+
+
+# The model is asked to wrap its answer in <reply> tags, so untagged planning can be dropped.
+REPLY_TAG = re.compile(r"<reply>", re.IGNORECASE)
+# Signs that an untagged answer is really the model planning out loud.
+REASONING = re.compile(
+    r"\A\W*(the user (is|has|asks|asked|says|said|sends|sent|wants)|okay, (so )?the user|thinking process)"
+    r"|let'?s draft|self-correction|draft (the |a )?(response|reply)\s*:",
+    re.IGNORECASE,
+)
+FAILED_ANSWER = "Sorry Sensei, I couldn't finish my answer. Could you ask me again?"
+
+
 def clean_answer(text: str) -> str:
-    """Remove any leftover text tool calls so users never see them."""
-    cleaned = TEXT_TOOL_CALL.sub("", text).strip()
-    return cleaned or "Sorry Sensei, I couldn't finish that search. Could you ask me again?"
+    """Remove thinking and leftover text tool calls so users never see them."""
+    cleaned = THINK_END.sub("", THINK_BLOCK.sub("", text))
+    parts = REPLY_TAG.split(cleaned)
+    if len(parts) > 1:
+        cleaned = re.split(r"</reply>", parts[-1], flags=re.IGNORECASE)[0]
+    elif REASONING.search(cleaned):
+        return FAILED_ANSWER
+    cleaned = TEXT_TOOL_CALL.sub("", cleaned).strip()
+    return cleaned or FAILED_ANSWER
 
 
 def split_message(text: str, limit: int = 2000) -> list[str]:
@@ -550,11 +575,19 @@ class AI(commands.Cog):
         return ""
 
     async def ask(self, messages: list[dict]) -> str:
+        """Get an answer, trying once more if only planning came back."""
+        answer = await self.generate(messages)
+        if answer == FAILED_ANSWER:
+            print("AI sent reasoning instead of a reply, retrying", flush=True)
+            answer = await self.generate(messages)
+        return answer
+
+    async def generate(self, messages: list[dict]) -> str:
         """Ask the model, letting it call web_search a few times if it wants to."""
         model = os.getenv("AI_MODEL", "auto")
         if not WEB_SEARCH:
             res = await self.client.chat.completions.create(model=model, messages=messages)
-            return res.choices[0].message.content or "(empty reply)"
+            return clean_answer(res.choices[0].message.content or "(empty reply)")
 
         messages = list(messages)
         for _ in range(MAX_TOOL_ROUNDS):
