@@ -209,7 +209,7 @@ async def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
     alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
     # Some model responses omit the required colon after '<', producing
     # <emoji_name:emoji_id> instead of Discord's <:emoji_name:emoji_id>.
-    malformed = re.compile(r"(?<![A-Za-z0-9_<])<([A-Za-z0-9_]{2,32}):(\\d{17,20})>")
+    malformed = re.compile(r"(?<![A-Za-z0-9_<])<([A-Za-z0-9_]{2,32}):(\d{17,20})>")
     aliases = {match.group(1).casefold() for match in alias.finditer(text)}
     malformed_tokens = list(malformed.finditer(text))
     requested_ids = {int(match.group(2)) for match in malformed_tokens}
