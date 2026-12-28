@@ -210,6 +210,22 @@ def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
     alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
     return alias.sub(lambda match: emojis.get(match.group(1), match.group(0)), text)
 
+def mention_context(members: list[discord.Member]) -> str:
+    """Give the model exact IDs for users explicitly mentioned in the request context."""
+    unique = {member.id: member for member in members if not member.bot}
+    if not unique:
+        return ""
+    entries = ", ".join(
+        f"{member.display_name} (@{member.name}): <@{member.id}>"
+        for member in unique.values()
+    )
+    return (
+        "\n\n# Users explicitly mentioned in this request\n"
+        "You may use the exact <@user_id> syntax below to ping one of these users, "
+        "but only when the user explicitly asks you to ping or address them. "
+        "Do not invent IDs or ping anyone else.\n" + entries
+    )
+
 def sender_label(user: discord.abc.User) -> str:
     """Who wrote a message. The @username stays unique even if display names match."""
     return f"[From {user.display_name} (@{user.name})] "
@@ -848,6 +864,15 @@ class AI(commands.Cog):
         sources = [("the user's message", message)]
         if original is not None:
             sources.append(("the replied-to message", original))
+
+        pingable_members = list(message.mentions)
+        if original is not None and original.guild is not None:
+            pingable_members.extend(original.mentions)
+        pingable_by_id = {
+            member.id: member for member in pingable_members
+            if message.guild is not None and member.guild.id == message.guild.id and not member.bot
+        }
+        mention_note = mention_context(list(pingable_by_id.values()))
         visuals, notes = await self.read_visuals(sources, len(images) + 1)
         images += visuals
         if not prompt and not images and not notes and not (quoted and message.guild):
@@ -888,7 +913,7 @@ class AI(commands.Cog):
             msgs = history + [{"role": "user", "content": content}]
             system = (
                 f"{self.system_prompt}\n\n{time_note()}\n\n{ACCURACY_NOTE}"
-                f"{custom_emoji_note(message.guild)}{search_note}"
+                f"{custom_emoji_note(message.guild)}{mention_note}{search_note}"
             ).strip()
             msgs.insert(0, {"role": "system", "content": system})
             return msgs
@@ -939,7 +964,10 @@ class AI(commands.Cog):
         # The first part replies to the user; the rest follow as normal messages.
         for n, part in enumerate(split_message(answer)):
             send = message.reply if n == 0 else message.channel.send
-            await send(part, allowed_mentions=discord.AllowedMentions.none())
+            allowed = discord.AllowedMentions(
+                users=list(pingable_by_id.values()), roles=False, everyone=False, replied_user=False
+            )
+            await send(part, allowed_mentions=allowed)
 
 
 async def setup(bot: commands.Bot):
