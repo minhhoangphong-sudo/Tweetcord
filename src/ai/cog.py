@@ -201,6 +201,15 @@ def clean_answer(text: str) -> str:
     return cleaned or FAILED_ANSWER
 
 
+def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
+    """Convert :emoji_name: aliases to real custom emoji markup for this server."""
+    if guild is None or not guild.emojis or not text:
+        return text
+
+    emojis = {emoji.name: str(emoji) for emoji in guild.emojis}
+    alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
+    return alias.sub(lambda match: emojis.get(match.group(1), match.group(0)), text)
+
 def sender_label(user: discord.abc.User) -> str:
     """Who wrote a message. The @username stays unique even if display names match."""
     return f"[From {user.display_name} (@{user.name})] "
@@ -912,12 +921,14 @@ class AI(commands.Cog):
                         )
                 try:
                     answer = await self.ask(build(with_images=bool(images)), message)
+                    answer = render_custom_emojis(answer, message.guild)
                 except Exception as e:
                     if not images:
                         raise
                     # Usually "no vision model enabled": answer without the images.
                     print(f"AI error with images, retrying without them: {e}", flush=True)
                     answer = await self.ask(build(with_images=False), message)
+                    answer = render_custom_emojis(answer, message.guild)
             await self.save_memory(scope, str(message.guild.id) if message.guild else "", message.author.id, saved_prompt, answer)
         except Exception as e:
             print(f"AI error: {type(e).__name__}: {e}", flush=True)
