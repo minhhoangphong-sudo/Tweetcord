@@ -32,21 +32,21 @@ STOPWORDS = set(
 
 
 def html_to_text(page: str) -> str:
-    page = re.sub(r"(?s)<(script|style)[^>]*>.*?</\\1>", " ", page)
-    page = re.sub(r"(?i)</(p|tr|li|h[1-6]|div)>|<br[^>]*>", "\\n", page)
+    page = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", page)
+    page = re.sub(r"(?i)</(p|tr|li|h[1-6]|div)>|<br[^>]*>", "\n", page)
     page = html.unescape(re.sub(r"<[^>]+>", " ", page))
-    lines = (" ".join(line.split()) for line in page.split("\\n"))
-    return "\\n".join(line for line in lines if line)
+    lines = (" ".join(line.split()) for line in page.split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 def _normal_words(value: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", value).casefold()
-    return re.findall(r"\\w+", normalized)
+    return re.findall(r"\w+", normalized)
 
 
 def _base_title(title: str) -> str:
     """Ignore a trailing wiki disambiguator such as '(Swimsuit)' for name matching."""
-    return re.sub(r"\\s*\\([^)]*\\)\\s*$", "", title).strip()
+    return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
 
 
 def select_wiki_title(query: str, titles: list[str], must_match: bool = False) -> str | None:
@@ -143,7 +143,7 @@ class WikiService:
                         "redirects": 1,
                     })
                     page_text = html_to_text(page["parse"]["text"]["*"])[:WIKI_MAX_CHARS]
-                    return f"Blue Archive Wiki page '{title}':\\n{page_text}"
+                    return f"Blue Archive Wiki page '{title}':\n{page_text}"
                 except (KeyError, aiohttp.ClientError, ValueError) as error:
                     print(f"Wiki page parse error for {title!r}: {error}", flush=True)
                     continue
