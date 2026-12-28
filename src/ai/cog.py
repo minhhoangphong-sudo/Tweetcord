@@ -223,7 +223,7 @@ def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Membe
         if member.global_name:
             names.add(member.global_name)
         if any(
-            re.search(rf"(?<!\\w){re.escape(name)}(?!\\w)", text, re.IGNORECASE)
+            re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE)
             for name in names if name
         ):
             candidates[member.id] = member
@@ -232,14 +232,14 @@ def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Membe
     matches: dict[int, discord.Member] = {}
     for member in candidates.values():
         username_match = bool(re.search(
-            rf"(?<!\\w){re.escape(member.name)}(?!\\w)", text, re.IGNORECASE
+            rf"(?<!\w){re.escape(member.name)}(?!\w)", text, re.IGNORECASE
         ))
         same_display_name = sum(
             1 for other in guild.members
             if not other.bot and other.display_name.casefold() == member.display_name.casefold()
         ) > 1
         display_match = bool(re.search(
-            rf"(?<!\\w){re.escape(member.display_name)}(?!\\w)", text, re.IGNORECASE
+            rf"(?<!\w){re.escape(member.display_name)}(?!\w)", text, re.IGNORECASE
         ))
         if username_match or (display_match and not same_display_name):
             matches[member.id] = member
@@ -904,7 +904,7 @@ class AI(commands.Cog):
         name_context = prompt
         if original is not None and original.guild is not None:
             pingable_members.extend(original.mentions)
-            name_context += "\\n" + original.content
+            name_context += "\n" + original.content
         if message.guild is not None:
             pingable_members.extend(members_named_in_text(message.guild, name_context))
         pingable_by_id = {
