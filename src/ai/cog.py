@@ -16,7 +16,7 @@ from openai import AsyncOpenAI
 
 from src.role_check import is_superuser
 
-from .media import render_frames
+from .media import MAX_GIF_BYTES, MAX_VISUALS, render_frames
 from .wiki import WIKI_TOOL, WikiService
 
 # The character profile (system prompt). Keep ai_profile.md next to this file,
@@ -107,11 +107,6 @@ TEXT_QUERY = re.compile(
 
 # Custom emoji and stickers. Animated ones are shown to the model as a grid of frames.
 CUSTOM_EMOJI = re.compile(r"<(a?):(\w+):(\d+)>")
-MAX_VISUALS = 5     # GIFs, emoji and stickers looked at per request
-MAX_GIF_BYTES = 15 * 1024 * 1024
-MAX_FRAMES = 8      # frames sampled from an animation
-TILE_SIZE = 256
-
 
 
 
