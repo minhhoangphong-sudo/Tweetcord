@@ -210,6 +210,41 @@ def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
     alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
     return alias.sub(lambda match: emojis.get(match.group(1), match.group(0)), text)
 
+def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Member]:
+    """Resolve unambiguous exact usernames or nicknames mentioned in plain text."""
+    if not text:
+        return []
+
+    candidates: dict[int, discord.Member] = {}
+    for member in guild.members:
+        if member.bot:
+            continue
+        names = {member.name, member.display_name}
+        if member.global_name:
+            names.add(member.global_name)
+        if any(
+            re.search(rf"(?<!\\w){re.escape(name)}(?!\\w)", text, re.IGNORECASE)
+            for name in names if name
+        ):
+            candidates[member.id] = member
+
+    # A display name shared by multiple members is ambiguous unless a unique username matches.
+    matches: dict[int, discord.Member] = {}
+    for member in candidates.values():
+        username_match = bool(re.search(
+            rf"(?<!\\w){re.escape(member.name)}(?!\\w)", text, re.IGNORECASE
+        ))
+        same_display_name = sum(
+            1 for other in guild.members
+            if not other.bot and other.display_name.casefold() == member.display_name.casefold()
+        ) > 1
+        display_match = bool(re.search(
+            rf"(?<!\\w){re.escape(member.display_name)}(?!\\w)", text, re.IGNORECASE
+        ))
+        if username_match or (display_match and not same_display_name):
+            matches[member.id] = member
+    return list(matches.values())
+
 def mention_context(members: list[discord.Member]) -> str:
     """Give the model exact IDs for users explicitly mentioned in the request context."""
     unique = {member.id: member for member in members if not member.bot}
@@ -866,8 +901,12 @@ class AI(commands.Cog):
             sources.append(("the replied-to message", original))
 
         pingable_members = list(message.mentions)
+        name_context = prompt
         if original is not None and original.guild is not None:
             pingable_members.extend(original.mentions)
+            name_context += "\\n" + original.content
+        if message.guild is not None:
+            pingable_members.extend(members_named_in_text(message.guild, name_context))
         pingable_by_id = {
             member.id: member for member in pingable_members
             if message.guild is not None and member.guild.id == message.guild.id and not member.bot
