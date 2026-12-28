@@ -74,6 +74,21 @@ DISCORD_NOTE = (
 )
 
 
+def custom_emoji_note(guild: discord.Guild | None) -> str:
+    """Tell the model which custom emojis it can use in the current server."""
+    if guild is None or not guild.emojis:
+        return ""
+
+    # str(emoji) emits Discord's exact syntax: <:name:id> or <a:name:id>.
+    available = ", ".join(f"{emoji.name}: {emoji}" for emoji in guild.emojis)
+    return (
+        "\n\n# Available custom server emojis\n"
+        "These are the custom emojis available in this server. Use their exact markup "
+        "when one fits naturally; do not invent names or IDs. Static emoji use "
+        "<:name:id> and animated emoji use <a:name:id> (never <@id>).\n"
+        + available
+    )
+
 def load_profile() -> str:
     try:
         return PROFILE_PATH.read_text(encoding="utf-8").strip() + DISCORD_NOTE
@@ -862,7 +877,10 @@ class AI(commands.Cog):
             else:
                 content = quoted + speaker + prompt
             msgs = history + [{"role": "user", "content": content}]
-            system = f"{self.system_prompt}\n\n{time_note()}\n\n{ACCURACY_NOTE}{search_note}".strip()
+            system = (
+                f"{self.system_prompt}\n\n{time_note()}\n\n{ACCURACY_NOTE}"
+                f"{custom_emoji_note(message.guild)}{search_note}"
+            ).strip()
             msgs.insert(0, {"role": "system", "content": system})
             return msgs
 
