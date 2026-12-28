@@ -45,41 +45,42 @@ def _normal_words(value: str) -> list[str]:
 
 
 def _base_title(title: str) -> str:
-    """Ignore a trailing wiki disambiguator such as '(Swimsuit)' for name matching."""
+    """Remove a trailing wiki disambiguator for the strict name check."""
     return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
 
 
-def select_wiki_title(query: str, titles: list[str], must_match: bool = False) -> str | None:
-    """Choose the most query-relevant title instead of trusting MediaWiki's first hit."""
+def rank_wiki_titles(query: str, titles: list[str], must_match: bool = False) -> list[str]:
+    """Rank candidate pages by title relevance, preserving MediaWiki order for ties."""
     query_words = [word for word in _normal_words(query) if word not in STOPWORDS]
     if not query_words:
-        return None
+        return []
 
     query_text = " ".join(query_words)
     query_set = set(query_words)
     ranked: list[tuple[float, int, str]] = []
 
     for position, title in enumerate(titles):
-        base = _base_title(title)
-        title_words = [word for word in _normal_words(base) if word not in STOPWORDS]
-        title_set = set(title_words)
-        if not title_set:
+        base_words = [word for word in _normal_words(_base_title(title)) if word not in STOPWORDS]
+        title_words = [word for word in _normal_words(title) if word not in STOPWORDS]
+        base_set, title_set = set(base_words), set(title_words)
+        if not base_set or not title_set:
+            continue
+
+        base_phrase = " ".join(base_words)
+        full_phrase = " ".join(title_words)
+        phrase_match = base_phrase in query_text or full_phrase in query_text
+        if must_match and not (phrase_match or base_set.issubset(query_set)):
             continue
 
         overlap = len(query_set & title_set)
-        phrase_match = " ".join(title_words) in query_text
-        all_title_terms_match = title_set.issubset(query_set)
-
-        if must_match and not (phrase_match or all_title_terms_match):
-            continue
         if overlap == 0:
             continue
 
         coverage = overlap / len(title_set)
         query_coverage = overlap / len(query_set)
-        similarity = difflib.SequenceMatcher(None, query_text, " ".join(title_words)).ratio()
+        similarity = difflib.SequenceMatcher(None, query_text, full_phrase).ratio()
         score = (
-            (100 if query_text == " ".join(title_words) else 0)
+            (100 if query_text == full_phrase else 0)
             + (45 if phrase_match else 0)
             + (30 * coverage)
             + (12 * query_coverage)
@@ -88,7 +89,14 @@ def select_wiki_title(query: str, titles: list[str], must_match: bool = False) -
         )
         ranked.append((score, -position, title))
 
-    return max(ranked)[2] if ranked else None
+    ranked.sort(reverse=True)
+    return [title for _, _, title in ranked]
+
+
+def select_wiki_title(query: str, titles: list[str], must_match: bool = False) -> str | None:
+    """Return the highest-ranked page title, if any candidate is relevant."""
+    ranked = rank_wiki_titles(query, titles, must_match=must_match)
+    return ranked[0] if ranked else None
 
 
 class WikiService:
@@ -124,17 +132,8 @@ class WikiService:
                         seen.add(title.casefold())
                         candidates.append(title)
 
-            selected = select_wiki_title(query, candidates, must_match=must_match)
-            if selected is None:
-                return ""
-
-            # If the best result cannot be parsed, try the next relevant candidate.
-            remaining = [selected]
-            remaining.extend(
-                title for title in candidates
-                if title != selected and select_wiki_title(query, [title], must_match=must_match) is not None
-            )
-            for title in remaining:
+            ranked_titles = rank_wiki_titles(query, candidates, must_match=must_match)
+            for title in ranked_titles:
                 try:
                     page = await self.wiki_request({
                         "action": "parse",
