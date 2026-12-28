@@ -201,14 +201,35 @@ def clean_answer(text: str) -> str:
     return cleaned or FAILED_ANSWER
 
 
-def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
-    """Convert :emoji_name: aliases to real custom emoji markup for this server."""
-    if guild is None or not guild.emojis or not text:
+async def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
+    """Resolve emoji aliases against the live guild emoji list before sending."""
+    if guild is None or not text:
         return text
 
-    emojis = {emoji.name: str(emoji) for emoji in guild.emojis}
     alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
-    return alias.sub(lambda match: emojis.get(match.group(1), match.group(0)), text)
+    aliases = {match.group(1).casefold() for match in alias.finditer(text)}
+    if not aliases:
+        return text
+
+    # Prefer the gateway cache, but refresh it when an alias is missing. This
+    # handles stale/incomplete guild emoji caches without requiring a privileged
+    # Members Intent.
+    available = list(guild.emojis)
+    by_name = {emoji.name.casefold(): str(emoji) for emoji in available}
+    if aliases - by_name.keys():
+        try:
+            available = await guild.fetch_emojis()
+            by_name = {emoji.name.casefold(): str(emoji) for emoji in available}
+        except discord.HTTPException as exc:
+            print(f"Couldn't refresh custom emojis for guild {guild.id}: {exc}", flush=True)
+
+    unresolved = aliases - by_name.keys()
+    if unresolved:
+        print(
+            f"Unresolved custom emoji aliases in guild {guild.id}: {', '.join(sorted(unresolved))}",
+            flush=True,
+        )
+    return alias.sub(lambda match: by_name.get(match.group(1).casefold(), match.group(0)), text)
 
 def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Member]:
     """Resolve unambiguous exact usernames or nicknames mentioned in plain text."""
@@ -985,14 +1006,14 @@ class AI(commands.Cog):
                         )
                 try:
                     answer = await self.ask(build(with_images=bool(images)), message)
-                    answer = render_custom_emojis(answer, message.guild)
+                    answer = await render_custom_emojis(answer, message.guild)
                 except Exception as e:
                     if not images:
                         raise
                     # Usually "no vision model enabled": answer without the images.
                     print(f"AI error with images, retrying without them: {e}", flush=True)
                     answer = await self.ask(build(with_images=False), message)
-                    answer = render_custom_emojis(answer, message.guild)
+                    answer = await render_custom_emojis(answer, message.guild)
             await self.save_memory(scope, str(message.guild.id) if message.guild else "", message.author.id, saved_prompt, answer)
         except Exception as e:
             print(f"AI error: {type(e).__name__}: {e}", flush=True)
