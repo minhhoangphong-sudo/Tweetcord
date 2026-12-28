@@ -202,24 +202,30 @@ def clean_answer(text: str) -> str:
 
 
 async def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
-    """Resolve emoji aliases against the live guild emoji list before sending."""
+    """Resolve aliases and malformed name:ID emoji tokens to canonical Discord markup."""
     if guild is None or not text:
         return text
 
     alias = re.compile(r"(?<![A-Za-z0-9_<:]):([A-Za-z0-9_]{2,32}):(?![A-Za-z0-9>:])")
+    # Some model responses omit the required colon after '<', producing
+    # <emoji_name:emoji_id> instead of Discord's <:emoji_name:emoji_id>.
+    malformed = re.compile(r"(?<![A-Za-z0-9_<])<([A-Za-z0-9_]{2,32}):(\\d{17,20})>")
     aliases = {match.group(1).casefold() for match in alias.finditer(text)}
-    if not aliases:
+    malformed_tokens = list(malformed.finditer(text))
+    requested_ids = {int(match.group(2)) for match in malformed_tokens}
+    if not aliases and not requested_ids:
         return text
 
-    # Prefer the gateway cache, but refresh it when an alias is missing. This
-    # handles stale/incomplete guild emoji caches without requiring a privileged
-    # Members Intent.
     available = list(guild.emojis)
     by_name = {emoji.name.casefold(): str(emoji) for emoji in available}
-    if aliases - by_name.keys():
+    by_id = {emoji.id: str(emoji) for emoji in available}
+    missing_aliases = aliases - by_name.keys()
+    missing_ids = requested_ids - by_id.keys()
+    if missing_aliases or missing_ids:
         try:
             available = await guild.fetch_emojis()
             by_name = {emoji.name.casefold(): str(emoji) for emoji in available}
+            by_id = {emoji.id: str(emoji) for emoji in available}
         except discord.Forbidden as exc:
             print(
                 f"Discord denied emoji-list access for guild {guild.id}; "
@@ -235,6 +241,27 @@ async def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
             f"Unresolved custom emoji aliases in guild {guild.id}: {', '.join(sorted(unresolved))}",
             flush=True,
         )
+
+    def replace_malformed(match: re.Match) -> str:
+        emoji_id = int(match.group(2))
+        canonical = by_id.get(emoji_id)
+        if canonical is None:
+            print(
+                f"Unresolved malformed emoji token in guild {guild.id}: {match.group(0)}",
+                flush=True,
+            )
+            return match.group(0)
+        # Only repair the token when its supplied name also matches the emoji ID.
+        emoji = next((item for item in available if item.id == emoji_id), None)
+        if emoji is None or emoji.name.casefold() != match.group(1).casefold():
+            print(
+                f"Emoji name/ID mismatch in guild {guild.id}: {match.group(0)}",
+                flush=True,
+            )
+            return match.group(0)
+        return canonical
+
+    text = malformed.sub(replace_malformed, text)
     return alias.sub(lambda match: by_name.get(match.group(1).casefold(), match.group(0)), text)
 
 def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Member]:
