@@ -220,6 +220,12 @@ async def render_custom_emojis(text: str, guild: discord.Guild | None) -> str:
         try:
             available = await guild.fetch_emojis()
             by_name = {emoji.name.casefold(): str(emoji) for emoji in available}
+        except discord.Forbidden as exc:
+            print(
+                f"Discord denied emoji-list access for guild {guild.id}; "
+                f"the bot cannot refresh its emoji cache: {exc}",
+                flush=True,
+            )
         except discord.HTTPException as exc:
             print(f"Couldn't refresh custom emojis for guild {guild.id}: {exc}", flush=True)
 
@@ -265,6 +271,46 @@ def members_named_in_text(guild: discord.Guild, text: str) -> list[discord.Membe
         if username_match or (display_match and not same_display_name):
             matches[member.id] = member
     return list(matches.values())
+
+PING_REQUEST = re.compile(r"\b(?:ping|mention|tag|notify)\b", re.IGNORECASE)
+PING_NEGATION = re.compile(r"\b(?:don't|do not|never|avoid|without)\s+(?:ping|mention|tag|notify)\b", re.IGNORECASE)
+
+
+def explicitly_requests_ping(text: str) -> bool:
+    return bool(PING_REQUEST.search(text) and not PING_NEGATION.search(text))
+
+
+async def members_by_id_in_text(guild: discord.Guild, text: str) -> list[discord.Member]:
+    """Resolve explicitly supplied Discord IDs without requiring Members Intent."""
+    ids = set(re.findall(r"(?<!\d)(\d{17,20})(?!\d)", text))
+    resolved = []
+    for raw_id in ids:
+        user_id = int(raw_id)
+        member = guild.get_member(user_id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(user_id)
+            except discord.NotFound:
+                print(f"Requested Discord user ID {user_id} is not in guild {guild.id}", flush=True)
+                continue
+            except discord.HTTPException as exc:
+                print(f"Couldn't resolve requested Discord user ID {user_id} in guild {guild.id}: {exc}", flush=True)
+                continue
+        if not member.bot:
+            resolved.append(member)
+    return resolved
+
+
+def ensure_requested_pings(answer: str, request_text: str, members: list[discord.Member]) -> str:
+    """Ensure an explicitly requested ping is present in the actual Discord reply."""
+    if not explicitly_requests_ping(request_text) or not members:
+        return answer
+    missing = [
+        f"<@{member.id}>" for member in members
+        if not re.search(rf"<@!?{member.id}>", answer)
+    ]
+    return answer.rstrip() + ("\n" + " ".join(missing) if missing else "")
+
 
 def mention_context(members: list[discord.Member]) -> str:
     """Give the model exact IDs for users explicitly mentioned in the request context."""
@@ -922,12 +968,14 @@ class AI(commands.Cog):
             sources.append(("the replied-to message", original))
 
         pingable_members = list(message.mentions)
-        name_context = prompt
+        name_context = prompt + "\n" + message.content
         if original is not None and original.guild is not None:
             pingable_members.extend(original.mentions)
             name_context += "\n" + original.content
         if message.guild is not None:
             pingable_members.extend(members_named_in_text(message.guild, name_context))
+            if explicitly_requests_ping(name_context):
+                pingable_members.extend(await members_by_id_in_text(message.guild, name_context))
         pingable_by_id = {
             member.id: member for member in pingable_members
             if message.guild is not None and member.guild.id == message.guild.id and not member.bot
@@ -1007,6 +1055,7 @@ class AI(commands.Cog):
                 try:
                     answer = await self.ask(build(with_images=bool(images)), message)
                     answer = await render_custom_emojis(answer, message.guild)
+                    answer = ensure_requested_pings(answer, name_context, list(pingable_by_id.values()))
                 except Exception as e:
                     if not images:
                         raise
@@ -1014,6 +1063,7 @@ class AI(commands.Cog):
                     print(f"AI error with images, retrying without them: {e}", flush=True)
                     answer = await self.ask(build(with_images=False), message)
                     answer = await render_custom_emojis(answer, message.guild)
+                    answer = ensure_requested_pings(answer, name_context, list(pingable_by_id.values()))
             await self.save_memory(scope, str(message.guild.id) if message.guild else "", message.author.id, saved_prompt, answer)
         except Exception as e:
             print(f"AI error: {type(e).__name__}: {e}", flush=True)
