@@ -22,12 +22,13 @@ PCPOS = configs['users_list_page_counter_position']
 
 ADMIN_ROOTS = {'access', 'message'}
 ADMIN_COMMANDS = {'ai toggle', 'ai memory delete'}  # admin-only subcommands of otherwise public groups
+OWNER_COMMANDS = {'ai memory truereset', 'debug'}  # superuser tools
 OWNER_ROOTS = {'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send'}
 
 # Shown in this order; anything not listed goes at the end, alphabetically.
 ORDER = [
     'help', 'add notifier', 'remove notifier', 'customize settings', 'translation language', 'translation toggle',
-    'list users', 'keyword filter add', 'keyword filter remove', 'keyword filter list', 'sync', 'yap', 'facts', 'access add', 'access remove', 'access list', 'access clear', 'ai toggle', 'ai memory clear', 'ai memory delete', 'message send',
+    'list users', 'keyword filter add', 'keyword filter remove', 'keyword filter list', 'sync', 'yap', 'facts', 'access add', 'access remove', 'access list', 'access clear', 'ai toggle', 'ai memory clear', 'ai memory delete', 'ai memory truereset', 'debug', 'message send',
     'load', 'unload', 'reload', 'download_log', 'download_data', 'upload_data', 'send',
 ]
 
@@ -44,7 +45,7 @@ def build_entries(commands_: list, is_admin: bool, is_owner: bool) -> list[str]:
     visible = []
     for command in commands_:
         root = command.qualified_name.split(' ')[0]
-        if root in OWNER_ROOTS and not is_owner:
+        if (root in OWNER_ROOTS or command.qualified_name in OWNER_COMMANDS) and not is_owner:
             continue
         if (root in ADMIN_ROOTS or command.qualified_name in ADMIN_COMMANDS) and not is_admin:
             continue
@@ -58,11 +59,11 @@ def build_entries(commands_: list, is_admin: bool, is_owner: bool) -> list[str]:
     for i, command in enumerate(sorted(visible, key=sort_key), start=1):
         root = command.qualified_name.split(' ')[0]
         tag = ''
-        if root in OWNER_ROOTS:
+        if root in OWNER_ROOTS or command.qualified_name in OWNER_COMMANDS:
             tag = ' *(owner only)*'
         elif root in ADMIN_ROOTS or command.qualified_name in ADMIN_COMMANDS:
             tag = ' *(admins only)*'
-        description = command.description.replace(' (owner only)', '').replace(' (admins only)', '')
+        description = command.description.replace(' (owner only)', '').replace(' (admins only)', '').replace(' (superusers only)', '')
         lines.append(f'{i}. ```{usage(command)}``` {description}{tag}')
     return lines
 
