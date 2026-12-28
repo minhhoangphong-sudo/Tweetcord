@@ -2,6 +2,11 @@ import io
 
 from PIL import Image
 
+MAX_VISUALS = 5     # GIFs, emoji and stickers looked at per request
+MAX_GIF_BYTES = 15 * 1024 * 1024
+MAX_FRAMES = 8      # frames sampled from an animation
+TILE_SIZE = 256
+
 
 def render_frames(data: bytes) -> tuple[bytes, int]:
     """Turn an image or animation into one PNG. Returns (png, number of frames shown)."""
