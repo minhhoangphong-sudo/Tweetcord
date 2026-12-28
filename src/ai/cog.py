@@ -19,8 +19,7 @@ from src.role_check import is_superuser
 from .media import MAX_GIF_BYTES, MAX_VISUALS, render_frames
 from .wiki import WIKI_TOOL, WikiService
 
-# The character profile (system prompt). Keep ai_profile.md next to this file,
-# or point AI_PROFILE_PATH at another file.
+# The character profile remains in cogs/; AI_PROFILE_PATH can override its location.
 PROFILE_PATH = Path(os.getenv("AI_PROFILE_PATH", Path(__file__).resolve().parents[2] / "cogs" / "ai_profile.md"))
 
 # How much conversation the bot remembers per user per channel (1 turn = 1 question + 1 answer).
