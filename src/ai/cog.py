@@ -147,17 +147,17 @@ ACCURACY_NOTE = (
 )
 
 IMAGE_ACCURACY_NOTE = (
-    "\\n\\n# Image identification accuracy\\n"
+    "\n\n# Image identification accuracy\n"
     "- Treat the pixels in the attached image as the primary evidence. Do not identify a person, "
     "character, object or place from a vague resemblance or one generic feature such as hair color, "
-    "clothing color or pose.\\n"
+    "clothing color or pose.\n"
     "- For character identification, compare several distinctive visible details (for example hairstyle, "
-    "hair accessories, clothing design, emblem and other recognizable features) before choosing a name.\\n"
+    "hair accessories, clothing design, emblem and other recognizable features) before choosing a name.\n"
     "- Do not fill in details that are too small, obscured or absent from the image. Do not invent lore "
-    "to justify a visual guess.\\n"
+    "to justify a visual guess.\n"
     "- If the image does not support a reliable identification, say that you are unsure and ask for a "
     "clearer image or another view instead of confidently guessing. If there are plausible alternatives, "
-    "briefly mention the uncertainty.\\n"
+    "briefly mention the uncertainty.\n"
     "- Reference material or search results may help verify a candidate's canonical name and details, "
     "but they must not override what is visibly present in the image."
 )
