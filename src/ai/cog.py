@@ -935,7 +935,7 @@ class AI(commands.Cog):
             "role": "user",
             "content": "You cannot search any more. Answer now with what you have, and say what you're unsure of.",
         })
-        res = await self.create_completion(messages, model, diagnostics)
+        res = await self.create_completion(messages, model, diagnostics, client=client)
         return clean_answer(res.choices[0].message.content or "(empty reply)"), getattr(res, "model", None) or model
 
     @commands.Cog.listener()
@@ -1083,10 +1083,10 @@ class AI(commands.Cog):
                         except Exception as fallback_error:
                             last_error = fallback_error
                             self.vision_fallbacks.record_failure(fallback)
-                            print(f"Vision fallback {fallback["name"]} failed: {fallback_error}", flush=True)
+                            print("Vision fallback {} failed: {}".format(fallback["name"], fallback_error), flush=True)
                             continue
                         self.vision_fallbacks.record_success(fallback)
-                        used_model += f" (vision fallback: {fallback["name"]})"
+                        used_model += " (vision fallback: {})".format(fallback["name"])
                         break
                     if answer is None:
                         raise RuntimeError("Primary vision request and all configured fallbacks failed") from last_error
