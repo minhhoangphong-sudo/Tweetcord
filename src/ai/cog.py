@@ -1,12 +1,9 @@
 import asyncio
-import base64
-import functools
 import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
 
 import aiohttp
 import discord
@@ -16,7 +13,7 @@ from openai import AsyncOpenAI
 
 from src.role_check import is_superuser
 
-from .media import MAX_GIF_BYTES, MAX_VISUALS, render_frames
+from src.vision.vision import CUSTOM_EMOJI, read_images, read_visuals
 from .wiki import WIKI_TOOL, WikiService
 
 # The character profile remains in cogs/; AI_PROFILE_PATH can override its location.
@@ -30,11 +27,6 @@ MEMORY_MAX_CHARS = 1500  # each saved message is cut to this length
 
 # Set AI_DEBUG=on in .env to show the real error in the reply (turn it off afterwards).
 AI_DEBUG = os.getenv("AI_DEBUG", "off").strip().lower() in ("on", "1", "true", "yes")
-
-# Images the bot can look at (needs a vision-capable model enabled in FreeLLMAPI).
-IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}  # GIFs go through render_frames
-MAX_IMAGES = 3
-MAX_IMAGE_BYTES = 5 * 1024 * 1024  # skip anything bigger than 5 MB
 
 # Web search through FreeLLMAPI's /v1/search endpoint (needs a search key added in its dashboard).
 # Set AI_WEB_SEARCH=off in .env to turn it off.
@@ -759,94 +751,6 @@ class AI(commands.Cog):
             original,
         )
 
-    # ---- GIFs, emoji and stickers --------------------------------------------
-    @staticmethod
-    async def fetch_proxied(url: str) -> bytes:
-        """Download from Discord's media proxy only, never from an address a user typed."""
-        host = urlparse(url).hostname or ""
-        if not host.endswith(".discordapp.net"):
-            raise ValueError(f"not a Discord proxy address: {host}")
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-            async with session.get(url, allow_redirects=False) as resp:
-                resp.raise_for_status()
-                data = bytearray()
-                async for chunk in resp.content.iter_chunked(65536):
-                    data += chunk
-                    if len(data) > MAX_GIF_BYTES:
-                        raise ValueError("file is too large")
-        return bytes(data)
-    async def read_visuals(
-        self, messages: list[tuple[str, discord.Message]], first_number: int
-    ) -> tuple[list[dict], list[str]]:
-        """Collect emoji/sticker images and a text note describing each one."""
-        items = []  # (description, download coroutine factory or None)
-        for where, msg in messages:
-            for att in msg.attachments:
-                if (att.content_type or "").startswith("image/gif"):
-                    ok = att.size <= MAX_GIF_BYTES
-                    items.append((f"GIF file '{att.filename}' in {where}", att.read if ok else None))
-            for number, embed in enumerate(msg.embeds, 1):
-                # Tenor/Giphy ("gifv") only give a still preview here; direct links give the real GIF.
-                if embed.type == "image":
-                    url = embed.thumbnail.proxy_url or embed.image.proxy_url
-                    label = f"linked image/GIF #{number} in {where}"
-                elif embed.type == "gifv":
-                    url = embed.thumbnail.proxy_url
-                    label = f"still preview of linked GIF #{number} in {where}"
-                else:
-                    continue
-                if url:
-                    items.append((label, functools.partial(self.fetch_proxied, url)))
-            for animated, name, emoji_id in CUSTOM_EMOJI.findall(msg.content):
-                ext = "gif" if animated else "png"
-                asset = discord.PartialEmoji.with_state(
-                    self.bot._connection, name=name, animated=bool(animated), id=int(emoji_id)
-                )
-                items.append((f"custom {ext.upper()} emoji :{name}: in {where}", asset.read))
-            for sticker in msg.stickers:
-                lottie = sticker.format is discord.StickerFormatType.lottie
-                items.append((f"sticker '{sticker.name}' in {where}", None if lottie else sticker.read))
-
-        blocks, notes, seen = [], [], set()
-        for description, read in items:
-            if description in seen:
-                continue
-            seen.add(description)
-            if read is None or len(blocks) >= MAX_VISUALS:
-                notes.append(f"[There is a {description}; you only know its name.]")
-                continue
-            try:
-                png, frames = await asyncio.to_thread(render_frames, await read())
-            except Exception as e:
-                print(f"Couldn't read {description}: {e}", flush=True)
-                notes.append(f"[There is a {description}; you only know its name.]")
-                continue
-            b64 = base64.b64encode(png).decode()
-            blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-            motion = f", an animation shown as {frames} frames read left to right, top to bottom" if frames > 1 else ""
-            notes.append(f"[Image {first_number + len(blocks) - 1} is the {description}{motion}.]")
-        return blocks, notes
-
-    # ---- images -------------------------------------------------------------
-    @staticmethod
-    async def read_images(message: discord.Message) -> list[dict]:
-        """Download image attachments and return them as OpenAI-style image blocks."""
-        blocks = []
-        for att in message.attachments:
-            mime = (att.content_type or "").split(";")[0].strip().lower()
-            if mime not in IMAGE_TYPES or att.size > MAX_IMAGE_BYTES:
-                continue
-            try:
-                data = await att.read()
-            except Exception as e:
-                print(f"Couldn't download attachment: {e}", flush=True)
-                continue
-            b64 = base64.b64encode(data).decode()
-            blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
-            if len(blocks) >= MAX_IMAGES:
-                break
-        return blocks
-
     # ---- web search ---------------------------------------------------------
     async def search_web(self, query: str) -> str:
         base = os.getenv("AI_BASE_URL", "http://localhost:3001/v1").rstrip("/")
@@ -997,7 +901,7 @@ class AI(commands.Cog):
         prompt = message.clean_content.replace(f"@{my_name}", "")
         prompt = CUSTOM_EMOJI.sub(r":\2:", prompt).strip()
 
-        images = await self.read_images(message)
+        images = await read_images(message)
         quoted, original = await self.read_reply(message)
         sources = [("the user's message", message)]
         if original is not None:
@@ -1017,7 +921,7 @@ class AI(commands.Cog):
             if message.guild is not None and member.guild.id == message.guild.id and not member.bot
         }
         mention_note = mention_context(list(pingable_by_id.values()))
-        visuals, notes = await self.read_visuals(sources, len(images) + 1)
+        visuals, notes = await read_visuals(self.bot, sources, len(images) + 1)
         images += visuals
         if not prompt and not images and not notes and not (quoted and message.guild):
             return
