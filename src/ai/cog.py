@@ -575,14 +575,14 @@ class AI(commands.Cog):
         app_commands.Choice(name="on", value="on"),
         app_commands.Choice(name="off", value="off"),
     ])
-    async def model_debug(self, itn: discord.Interaction, state: app_commands.Choice[str]):
+    async def model_debug(self, itn: discord.Interaction, toggle: app_commands.Choice[str]):
         if not is_superuser(itn.user.id):
             await itn.response.send_message("Superusers only.", ephemeral=True)
             return
 
         await itn.response.defer(ephemeral=True)
         try:
-            if state.value == "on":
+            if toggle.value == "on":
                 await turso("INSERT OR IGNORE INTO ai_model_debug (user_id) VALUES (?)", (itn.user.id,))
                 self.model_debug_users.add(itn.user.id)
             else:
@@ -593,9 +593,9 @@ class AI(commands.Cog):
             await itn.followup.send("Couldn't save the model-debug setting.", ephemeral=True)
             return
 
-        detail = "I'll DM you the model and message links after each AI reply." if state.value == "on" else "Those diagnostic DMs are disabled."
+        detail = "I'll DM you the model and message links after each AI reply." if toggle.value == "on" else "Those diagnostic DMs are disabled."
         await itn.followup.send(
-            f"Per-response model diagnostics are now **{state.value}**. {detail}",
+            f"Per-response model diagnostics are now **{toggle.value}**. {detail}",
             ephemeral=True,
         )
 
