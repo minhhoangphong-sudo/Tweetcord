@@ -571,7 +571,7 @@ class AI(commands.Cog):
         await itn.followup.send(f"AI replies are now **{state.value}**.", ephemeral=True)
 
     @ai.command(name="debug", description="DM model and message-link diagnostics to you (superusers only)")
-    @app_commands.choices(state=[
+    @app_commands.choices(toggle=[
         app_commands.Choice(name="on", value="on"),
         app_commands.Choice(name="off", value="off"),
     ])
