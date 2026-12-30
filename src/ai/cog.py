@@ -146,6 +146,22 @@ ACCURACY_NOTE = (
     "the question, say you don't know."
 )
 
+IMAGE_ACCURACY_NOTE = (
+    "\n\n# Image identification accuracy\n"
+    "- Treat the pixels in the attached image as the primary evidence. Do not identify a person, "
+    "character, object or place from a vague resemblance or one generic feature such as hair color, "
+    "clothing color or pose.\n"
+    "- For character identification, compare several distinctive visible details (for example hairstyle, "
+    "hair accessories, clothing design, emblem and other recognizable features) before choosing a name.\n"
+    "- Do not fill in details that are too small, obscured or absent from the image. Do not invent lore "
+    "to justify a visual guess.\n"
+    "- If the image does not support a reliable identification, say that you are unsure and ask for a "
+    "clearer image or another view instead of confidently guessing. If there are plausible alternatives, "
+    "briefly mention the uncertainty.\n"
+    "- Reference material or search results may help verify a candidate's canonical name and details, "
+    "but they must not override what is visibly present in the image."
+)
+
 
 def needs_search(prompt: str) -> bool:
     return len(prompt) >= 6 and not SMALL_TALK.search(prompt) and bool(FACT_CUES.search(prompt))
@@ -1041,6 +1057,7 @@ class AI(commands.Cog):
             msgs = history + [{"role": "user", "content": content}]
             system = (
                 f"{self.system_prompt}\n\n{time_note()}\n\n{ACCURACY_NOTE}"
+                f"{IMAGE_ACCURACY_NOTE if with_images else ''}"
                 f"{custom_emoji_note(message.guild)}{mention_note}{search_note}"
             ).strip()
             msgs.insert(0, {"role": "system", "content": system})
