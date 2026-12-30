@@ -13,7 +13,7 @@ from openai import AsyncOpenAI
 
 from src.role_check import is_superuser
 
-from src.vision.vision import read_images, read_visuals
+from src.vision.vision import CUSTOM_EMOJI, read_images, read_visuals
 from .wiki import WIKI_TOOL, WikiService
 
 # The character profile remains in cogs/; AI_PROFILE_PATH can override its location.
