@@ -47,12 +47,28 @@ class VisionFallbackPool:
             p["latency"] if p["latency"] is not None else float("inf"),
         ))
 
-    def record_failure(self, provider):
+    @staticmethod
+    def _record_latency(provider, latency_seconds):
+        """Maintain an exponential moving average of request duration."""
+        if latency_seconds is None:
+            return
+        try:
+            sample = float(latency_seconds)
+        except (TypeError, ValueError):
+            return
+        if not (0 <= sample < float("inf")):
+            return
+        previous = provider.get("latency")
+        provider["latency"] = sample if previous is None else (0.8 * previous + 0.2 * sample)
+
+    def record_failure(self, provider, latency_seconds=None):
+        self._record_latency(provider, latency_seconds)
         provider["failures"] += 1
         delay = min(300, 15 * (2 ** min(provider["failures"] - 1, 4)))
         provider["cooldown_until"] = time.monotonic() + delay
 
-    def record_success(self, provider):
+    def record_success(self, provider, latency_seconds=None):
+        self._record_latency(provider, latency_seconds)
         provider["successes"] += 1
         provider["failures"] = max(0, provider["failures"] - 1)
         provider["cooldown_until"] = 0.0
