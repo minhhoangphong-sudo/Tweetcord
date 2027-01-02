@@ -67,7 +67,9 @@ modal:
       media_only: '僅含媒體'
     customized_message:
       label: '自定義訊息：'
-      placeholder: '留空則使用預設值。'
+      description: '留空則使用預設訊息。'
+      # Discord allows at most 100 characters here (and in the description above)
+      placeholder: "{mention}：身分組提及\\n{author}：名稱\\n{action}：已發佈推文…\\n{url}：連結\\n{time}：5 分鐘前\\n{time_full}：日期"
     success: '設定成功'
 
 display:

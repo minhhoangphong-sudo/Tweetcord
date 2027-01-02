@@ -13,6 +13,6 @@ Configure any number of OpenAI-compatible vision endpoints through `AI_VISION_FA
 
 Model IDs must be the exact API IDs supplied by each provider. Add or remove entries to change the candidate pool; no application-code changes are needed. Credentials stay in environment variables, never in the JSON or source control.
 
-Fallbacks are ranked in memory: repeated failures trigger exponential cooldowns, and successful models recover their ranking. This ranking reflects request availability, not answer quality. The app cannot reliably infer vision capability from generic `/models` catalogues, so the candidate list is explicitly configured. Non-OpenAI-compatible providers need an adapter.
+Fallbacks are ranked in memory using request failures, successes, and an exponential moving average of observed request latency. Repeated failures trigger exponential cooldowns, and successful models recover their ranking. This ranking reflects request availability and speed, not answer quality. The app cannot reliably infer vision capability from generic `/models` catalogues, so the candidate list is explicitly configured. Non-OpenAI-compatible providers need an adapter.
 
 The primary gateway's internal routing remains opaque unless it returns routing metadata. This feature ranks configured fallback endpoints; it cannot inspect hidden gateway retries.
