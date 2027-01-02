@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1089,16 +1090,20 @@ class AI(commands.Cog):
                     last_error = primary_error
                     answer = None
                     for fallback in self.vision_fallbacks.ordered():
+                        attempt_started = time.monotonic()
                         try:
                             answer, used_model = await self.ask(
                                 request_messages, message, vision_diagnostics, provider=fallback
                             )
                         except Exception as fallback_error:
+                            elapsed = time.monotonic() - attempt_started
                             last_error = fallback_error
-                            self.vision_fallbacks.record_failure(fallback)
-                            print("Vision fallback {} failed: {}".format(fallback["name"], fallback_error), flush=True)
+                            self.vision_fallbacks.record_failure(fallback, elapsed)
+                            print("Vision fallback {} failed after {:.2f}s: {}".format(fallback["name"], elapsed, fallback_error), flush=True)
                             continue
-                        self.vision_fallbacks.record_success(fallback)
+                        elapsed = time.monotonic() - attempt_started
+                        self.vision_fallbacks.record_success(fallback, elapsed)
+                        print("Vision fallback {} succeeded in {:.2f}s".format(fallback["name"], elapsed), flush=True)
                         used_model += " (vision fallback: {})".format(fallback["name"])
                         break
                     if answer is None:
