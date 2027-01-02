@@ -9,17 +9,24 @@ from dataclasses import dataclass, field
 from PIL import Image
 
 
+def _field(value, name, default=None):
+    """Read a field from either a dict payload or an OpenAI SDK model."""
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
 def inspect_image_blocks(messages: list[dict]) -> list[dict]:
-    """Describe image data URLs in an OpenAI-compatible messages payload."""
+    """Describe image data URLs in dict or OpenAI SDK message payloads."""
     found = []
     for message in messages:
-        content = message.get("content")
+        content = _field(message, "content")
         if not isinstance(content, list):
             continue
         for block in content:
-            if not isinstance(block, dict) or block.get("type") != "image_url":
+            if _field(block, "type") != "image_url":
                 continue
-            image_url = (block.get("image_url") or {}).get("url", "")
+            image_url = _field(_field(block, "image_url") or {}, "url", "")
             info = {"mime": "unknown", "bytes": 0, "dimensions": "unknown"}
             if isinstance(image_url, str) and image_url.startswith("data:") and "," in image_url:
                 header, encoded = image_url.split(",", 1)

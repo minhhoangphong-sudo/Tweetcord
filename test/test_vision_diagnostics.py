@@ -1,5 +1,6 @@
 import base64
 import io
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -50,3 +51,42 @@ def test_diagnostics_records_provider_attempts_and_text_only_fallback():
     assert "reported=provider/model-fallback" in report
     assert "images=0" in report
     assert "Text-only fallback: yes" in report
+
+
+
+def test_inspect_image_blocks_supports_openai_sdk_message_objects():
+    image_block = SimpleNamespace(
+        type="image_url",
+        image_url=SimpleNamespace(url=png_data_url()),
+    )
+    message = SimpleNamespace(content=[
+        SimpleNamespace(type="text", text="identify this"),
+        image_block,
+    ])
+
+    info = inspect_image_blocks([message])
+
+    assert len(info) == 1
+    assert info[0]["mime"] == "image/png"
+    assert info[0]["dimensions"] == "32x24"
+    assert info[0]["bytes"] > 0
+
+
+def test_inspect_image_blocks_supports_mixed_dict_and_sdk_messages():
+    sdk_message = SimpleNamespace(content=[
+        SimpleNamespace(
+            type="image_url",
+            image_url=SimpleNamespace(url=png_data_url()),
+        )
+    ])
+    dict_message = {
+        "content": [{
+            "type": "image_url",
+            "image_url": {"url": png_data_url()},
+        }]
+    }
+
+    info = inspect_image_blocks([sdk_message, dict_message])
+
+    assert len(info) == 2
+    assert all(item["mime"] == "image/png" for item in info)

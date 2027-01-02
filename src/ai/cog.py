@@ -852,10 +852,23 @@ class AI(commands.Cog):
             )
         except Exception as exc:
             if diagnostics is not None:
-                diagnostics.record_error(model, messages, exc)
+                try:
+                    diagnostics.record_error(model, messages, exc)
+                except Exception as diagnostic_exc:
+                    print(
+                        f"Vision error diagnostics failed: {type(diagnostic_exc).__name__}: {diagnostic_exc}",
+                        flush=True,
+                    )
             raise
         if diagnostics is not None:
-            diagnostics.record_success(model, getattr(response, "model", None), messages)
+            try:
+                diagnostics.record_success(model, getattr(response, "model", None), messages)
+            except Exception as diagnostic_exc:
+                # Diagnostics must never turn a successful provider response into a failed request.
+                print(
+                    f"Vision success diagnostics failed: {type(diagnostic_exc).__name__}: {diagnostic_exc}",
+                    flush=True,
+                )
         return response
 
     async def ask(
